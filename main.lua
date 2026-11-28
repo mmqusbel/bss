@@ -151,7 +151,8 @@ local function fire(remote, key, ...)
 	local now = os.clock()
 	if now - (lastFire[key] or 0) < cfg.RemoteCD then return false end
 	lastFire[key] = now
-	guard(function() remote:FireServer(...) end)
+	local args = table.pack(...)
+	guard(function() remote:FireServer(table.unpack(args, 1, args.n)) end)
 	return true
 end
 
