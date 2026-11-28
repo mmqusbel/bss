@@ -1024,10 +1024,18 @@ local function slider(parent, text, min, max, def, cb)
 		lbl.Text = text .. "  [" .. v .. "]"
 		cb(v)
 	end
-	hit.MouseButton1Down:Connect(function() setFromX(UIS:GetMouseLocation().X) end)
+local dragging = false
+	hit.MouseButton1Down:Connect(function()
+		dragging = true
+		setFromX(UIS:GetMouseLocation().X)
+	end)
+	UIS.InputEnded:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+		end
+	end)
 	UIS.InputChanged:Connect(function(i)
-		if (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch)
-			and hit:IsHovered() and UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
+		if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
 			setFromX(i.Position.X)
 		end
 	end)
