@@ -1,9 +1,6 @@
 --[[
-	ATLAS RELOADED v1.5  —  có console log
-	• Log timestamp + mức Info/Success/Warn/Error
-	• Panel console riêng, Copy / Clear / thu gọn
-	• Log chi tiết mục tiêu farm (loại, level, rarity, field)
-	• Giữ nguyên toàn bộ tính năng + anti-ban của v1.4
+	ATLAS RELOADED v1.7
+	Đã bỏ hoàn toàn IsHovered — slider dùng InputBegan/InputChanged
 ]]
 
 if _G.__AtlasReloaded then
@@ -44,7 +41,7 @@ local function fireSig(sig)
 end
 
 --============================================================
--- LOG SYSTEM
+-- LOG
 --============================================================
 local LOG_MAX = 200
 local LOG_COLOR = {
@@ -90,24 +87,18 @@ end
 
 logStore = {}
 log("Info", "Started")
-
-do
-	local id = (getthreadidentity and getthreadidentity()) or 0
-	log("Info", "Executor identity " .. tostring(id))
-end
+log("Info", "Executor identity " .. tostring((getthreadidentity and getthreadidentity()) or 0))
 
 task.spawn(function()
 	local t0 = os.clock()
 	local fn = request or http_request or (syn and syn.request)
 	local ok = false
-	if fn then
-		ok = pcall(fn, { Url = "https://api.github.com/zen", Method = "GET" })
-	end
+	if fn then ok = pcall(fn, { Url = "https://api.github.com/zen", Method = "GET" }) end
 	local el = os.clock() - t0
 	if ok then
 		log("Success", string.format("Connected to websocket in %.2f seconds", el))
 	else
-		log("Warn", string.format("Offline mode after %.2f seconds (không có http)", el))
+		log("Warn", string.format("Offline mode after %.2f seconds", el))
 	end
 end)
 
@@ -763,7 +754,6 @@ do
 	log("Info", "GUI gắn vào " .. (root.Parent and root.Parent:GetFullName() or "nil"))
 end
 
---==================== CONSOLE PANEL ====================
 local console = mk("Frame", {
 	Size = UDim2.fromOffset(430, 170), Position = UDim2.new(0, 16, 1, -190),
 	BackgroundColor3 = T.bg, BorderSizePixel = 0, Visible = cfg.Console, ZIndex = 50,
@@ -821,7 +811,7 @@ for _, entry in ipairs(logStore) do
 	logLabels = logLabels or {}
 	logLabels[#logLabels + 1] = l
 end
---==================== MAIN WINDOW ====================
+
 local main = mk("Frame", {
 	Size = MOBILE and UDim2.fromScale(0.94, 0.72) or UDim2.fromOffset(520, 360),
 	Position = UDim2.fromScale(0.5, 0.44), AnchorPoint = Vector2.new(0.5, 0.5),
@@ -839,7 +829,7 @@ mk("Frame", { Size = UDim2.new(1, 0, 0, 12), Position = UDim2.new(0, 0, 1, -12),
 mk("TextLabel", {
 	Size = UDim2.new(1, -150, 1, 0), Position = UDim2.fromOffset(14, 0), BackgroundTransparency = 1,
 	Font = Enum.Font.GothamBold, TextSize = 15, TextXAlignment = Enum.TextXAlignment.Left,
-	TextColor3 = T.accent, Text = "ATLAS RELOADED  •  v1.5", ZIndex = 12,
+	TextColor3 = T.accent, Text = "ATLAS RELOADED  •  v1.7", ZIndex = 12,
 }, header)
 
 local function hbtn(text, x, cb)
@@ -1024,19 +1014,22 @@ local function slider(parent, text, min, max, def, cb)
 		lbl.Text = text .. "  [" .. v .. "]"
 		cb(v)
 	end
-local dragging = false
-	hit.MouseButton1Down:Connect(function()
-		dragging = true
-		setFromX(UIS:GetMouseLocation().X)
+
+	local dragging = false
+	hit.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			setFromX(input.Position.X)
+		end
 	end)
-	UIS.InputEnded:Connect(function(i)
-		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+	UIS.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 			dragging = false
 		end
 	end)
-	UIS.InputChanged:Connect(function(i)
-		if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
-			setFromX(i.Position.X)
+	UIS.InputChanged:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			setFromX(input.Position.X)
 		end
 	end)
 	return row
