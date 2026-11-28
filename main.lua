@@ -1,6 +1,8 @@
 --[[
-	ATLAS RELOADED v1.7
-	Đã bỏ hoàn toàn IsHovered — slider dùng InputBegan/InputChanged
+	ATLAS RELOADED v1.9
+	- Tự farm khi load + tự bật Auto Monthly khi load
+	- Log phiên bản để xác nhận file đang chạy
+	- Sidebar 1 layout, toggle spawn vòng lặp
 ]]
 
 if _G.__AtlasReloaded then
@@ -20,6 +22,7 @@ local Http        = cloneref(game:GetService("HttpService"))
 local VirtualUser = cloneref(game:GetService("VirtualUser"))
 local Teleport    = cloneref(game:GetService("TeleportService"))
 
+local VERSION = "1.9"
 local LP = Players.LocalPlayer
 local MOBILE = UIS.TouchEnabled and not UIS.KeyboardEnabled
 
@@ -41,8 +44,6 @@ local function fireSig(sig)
 end
 
 --============================================================
--- LOG
---============================================================
 local LOG_MAX = 200
 local LOG_COLOR = {
 	Info = Color3.fromRGB(170, 176, 188),
@@ -50,7 +51,7 @@ local LOG_COLOR = {
 	Warn = Color3.fromRGB(255, 196, 61),
 	Error = Color3.fromRGB(255, 110, 110),
 }
-local logStore, logLabels, logScroll
+local logStore, logScroll
 
 local function ts()
 	local ok, t = pcall(os.date, "*t")
@@ -65,7 +66,7 @@ local function log(level, msg)
 	if #logStore > LOG_MAX then table.remove(logStore, 1) end
 	if logScroll and logScroll.Parent then
 		local l = Instance.new("TextLabel")
-		l.Size = UDim2.new(1, -10, 0, 14)
+		l.Size = UDim2.new(1, -10, 0, 15)
 		l.BackgroundTransparency = 1
 		l.Font = Enum.Font.Code
 		l.TextSize = 11
@@ -79,6 +80,7 @@ local function log(level, msg)
 				if k:IsA("TextLabel") then k:Destroy(); break end
 			end
 		end
+		logScroll.CanvasSize = UDim2.new(0, 0, 0, (#logStore + 2) * 15 + 8)
 		task.defer(function()
 			pcall(function() logScroll.CanvasPosition = Vector2.new(0, logScroll.AbsoluteCanvasSize.Y) end)
 		end)
@@ -86,7 +88,7 @@ local function log(level, msg)
 end
 
 logStore = {}
-log("Info", "Started")
+log("Info", "Started — version " .. VERSION)
 log("Info", "Executor identity " .. tostring((getthreadidentity and getthreadidentity()) or 0))
 
 task.spawn(function()
@@ -107,7 +109,7 @@ local cfg = {
 	Speed = 30, StealthWalk = false, RemoteCD = 0.35, FarmDelay = 0.25, Jitter = 3,
 	ConvertAt = 0.85, WaitConvert = 1.2, SproutMinRar = "Common",
 	PuffMin = 1, PuffMax = 8, AntiAfk = true, AutoReconnect = true,
-	RejoinDelay = 8, Webhook = "", Console = true,
+	RejoinDelay = 8, Webhook = "", Console = true, AutoStart = true, AutoMonthly = true,
 }
 
 local run = {
@@ -375,6 +377,7 @@ end
 local lastFarmField
 
 local function loopFarm()
+	log("Success", "Autofarm bắt đầu")
 	while run.Farm and alive() do
 		if #fields == 0 then
 			setStatus("Chưa chọn field")
@@ -400,7 +403,7 @@ local function loopFarm()
 		task.wait(0.05)
 	end
 	setStatus("Farm: OFF")
-	log("Info", "Autofarm stopped")
+	log("Info", "Autofarm dừng")
 end
 
 local TOKENS = {
@@ -610,6 +613,23 @@ local function loopToys()
 end
 
 --============================================================
+local LOOP_MAP = {
+	Farm = loopFarm, Sprinkler = loopSprinkler, Dig = loopDig,
+	PopStar = loopTokens, ScorchingStar = loopTokens, GuidingStar = loopTokens,
+	Balloon = loopTokens, Bubble = loopTokens, Fire = loopTokens, Coconut = loopTokens,
+	Meteor = loopTokens, Firefly = loopTokens, FuzzBomb = loopTokens, Leaf = loopTokens, Mark = loopTokens,
+	Sprout = loopSprout, Puff = loopPuff,
+	Mobs = loopCombat, Vicious = loopCombat, Windy = loopCombat, Crab = loopCombat,
+	Mondo = loopCombat, Snail = loopCombat,
+	Quest = loopQuest, Planter = loopPlanter, Toys = loopToys,
+}
+
+local function setFlag(key, v)
+	run[key] = v
+	if v and LOOP_MAP[key] then task.spawn(LOOP_MAP[key]) end
+end
+
+--============================================================
 local function clickGui(pattern)
 	local hit = 0
 	local pg = LP:FindFirstChild("PlayerGui")
@@ -677,6 +697,23 @@ local function claimAll()
 	if g then travel(g.Position + Vector3.new(0, 2, 0)); task.wait(0.8) end
 	setStatus("Claim xong")
 	notify("Atlas Reloaded", "Đã chạy claim Daily + Monthly + Gift.", 5)
+end
+
+local function autoMonthlyLoop()
+	log("Success", "Auto Monthly ON")
+	while run.__autoMonthly do
+		guard(claimReward, "monthly")
+		for _ = 1, 1800 do
+			task.wait(1)
+			if not run.__autoMonthly then break end
+		end
+	end
+	log("Info", "Auto Monthly OFF")
+end
+
+local function setAutoMonthly(v)
+	run.__autoMonthly = v
+	if v then task.spawn(autoMonthlyLoop) end
 end
 
 --============================================================
@@ -767,7 +804,7 @@ corner(conHead, 10)
 mk("TextLabel", {
 	Size = UDim2.new(1, -120, 1, 0), Position = UDim2.fromOffset(10, 0), BackgroundTransparency = 1,
 	Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = T.accent,
-	TextXAlignment = Enum.TextXAlignment.Left, Text = "CONSOLE", ZIndex = 52,
+	TextXAlignment = Enum.TextXAlignment.Left, Text = "CONSOLE  •  v" .. VERSION, ZIndex = 52,
 }, conHead)
 
 local function cbtn(text, x, cb)
@@ -792,25 +829,25 @@ cbtn("Clear", -62, function()
 		if k:IsA("TextLabel") then k:Destroy() end
 	end
 	logStore = {}
+	logScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
 end)
 cbtn("–", -12, function() console.Visible = false end)
 
 logScroll = mk("ScrollingFrame", {
 	Size = UDim2.new(1, -8, 1, -32), Position = UDim2.fromOffset(4, 28),
 	BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 2,
-	CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ZIndex = 51,
+	CanvasSize = UDim2.new(), ZIndex = 51,
 }, console)
 mk("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 1) }, logScroll)
 
 for _, entry in ipairs(logStore) do
-	local l = mk("TextLabel", {
-		Size = UDim2.new(1, -10, 0, 14), BackgroundTransparency = 1, Font = Enum.Font.Code,
+	mk("TextLabel", {
+		Size = UDim2.new(1, -10, 0, 15), BackgroundTransparency = 1, Font = Enum.Font.Code,
 		TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left,
 		TextColor3 = LOG_COLOR[entry.level] or LOG_COLOR.Info, Text = entry.text, ZIndex = 51,
 	}, logScroll)
-	logLabels = logLabels or {}
-	logLabels[#logLabels + 1] = l
 end
+logScroll.CanvasSize = UDim2.new(0, 0, 0, (#logStore + 2) * 15 + 8)
 
 local main = mk("Frame", {
 	Size = MOBILE and UDim2.fromScale(0.94, 0.72) or UDim2.fromOffset(520, 360),
@@ -829,7 +866,7 @@ mk("Frame", { Size = UDim2.new(1, 0, 0, 12), Position = UDim2.new(0, 0, 1, -12),
 mk("TextLabel", {
 	Size = UDim2.new(1, -150, 1, 0), Position = UDim2.fromOffset(14, 0), BackgroundTransparency = 1,
 	Font = Enum.Font.GothamBold, TextSize = 15, TextXAlignment = Enum.TextXAlignment.Left,
-	TextColor3 = T.accent, Text = "ATLAS RELOADED  •  v1.7", ZIndex = 12,
+	TextColor3 = T.accent, Text = "ATLAS RELOADED  •  v" .. VERSION, ZIndex = 12,
 }, header)
 
 local function hbtn(text, x, cb)
@@ -873,7 +910,7 @@ corner(sidebar, 10)
 
 local sideScroll = mk("ScrollingFrame", {
 	Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0,
-	ScrollBarThickness = 2, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+	ScrollBarThickness = 3, CanvasSize = UDim2.new(), ZIndex = 11,
 }, sidebar)
 mk("UIPadding", { PaddingTop = UDim.new(0, 6) }, sideScroll)
 mk("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, sideScroll)
@@ -904,7 +941,7 @@ local reopen = mk("TextButton", {
 corner(reopen, 22); stroke(reopen, T.bg)
 reopen.MouseButton1Click:Connect(function() main.Visible = not main.Visible end)
 
-local tabs, tabBtn = {}, {}
+local tabs, tabBtn, tabOrder = {}, {}, 0
 
 local function openTab(name)
 	for n, p in pairs(tabs) do
@@ -915,10 +952,11 @@ local function openTab(name)
 end
 
 local function makeTab(name)
+	tabOrder = tabOrder + 1
 	local btn = mk("TextButton", {
 		Size = UDim2.new(1, -12, 0, 30), BackgroundColor3 = T.row, BorderSizePixel = 0,
 		Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = T.text,
-		Text = name, AutoButtonColor = false,
+		Text = name, AutoButtonColor = false, LayoutOrder = tabOrder,
 	}, sideScroll)
 	corner(btn, 7)
 
@@ -930,6 +968,7 @@ local function makeTab(name)
 	mk("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, page)
 
 	tabs[name] = page; tabBtn[name] = btn
+	sideScroll.CanvasSize = UDim2.new(0, 0, 0, tabOrder * 34 + 12)
 	btn.MouseButton1Click:Connect(function() openTab(name) end)
 	return page
 end
@@ -976,7 +1015,7 @@ local function toggle(parent, text, key, cb)
 	local state = false
 	btn.MouseButton1Click:Connect(function()
 		state = not state
-		if key then run[key] = state end
+		if key then setFlag(key, state) end
 		sw.BackgroundColor3 = state and T.on or T.stroke
 		knob.Position = state and UDim2.new(1, -16, 0, 2) or UDim2.fromOffset(2, 2)
 		if cb then cb(state) end
@@ -1111,7 +1150,7 @@ for _, d in ipairs({
 }) do toggle(tCollect, d[1], d[2]) end
 button(tCollect, "Bật tất cả token", function()
 	for _, k in ipairs({ "PopStar","ScorchingStar","GuidingStar","Balloon","Bubble","Fire","Coconut","Meteor","Firefly","FuzzBomb","Leaf","Mark" }) do
-		run[k] = true
+		setFlag(k, true)
 	end
 	log("Success", "Bật toàn bộ token")
 end, T.accent)
@@ -1164,24 +1203,13 @@ button(tReward, "CLAIM MONTHLY REWARD", function() claimReward("monthly") end, T
 button(tReward, "Claim Daily Reward", function() claimReward("daily") end)
 button(tReward, "Claim tất cả (daily + monthly + gift)", claimAll, T.accent)
 label(tReward, "Auto Monthly", "Tự thử claim monthly mỗi 30 phút khi bật")
-toggle(tReward, "Auto Monthly Reward", nil, function(v)
-	if v then
-		task.spawn(function()
-			while run.__autoMonthly do
-				claimReward("monthly")
-				for _ = 1, 1800 do
-					task.wait(1)
-					if not run.__autoMonthly then break end
-				end
-			end
-		end)
-	end
-	run.__autoMonthly = v
-end)
+toggle(tReward, "Auto Monthly Reward", nil, function(v) setAutoMonthly(v) end)
 
 local tSet = makeTab("Settings")
 slider(tSet, "Remote cooldown (x0.01s)", 10, 120, cfg.RemoteCD * 100, function(v) cfg.RemoteCD = v / 100 end)
 toggle(tSet, "Hiện console", nil, function(v) cfg.Console = v; console.Visible = v end)
+toggle(tSet, "Tự farm khi load", nil, function(v) cfg.AutoStart = v end)
+toggle(tSet, "Auto Monthly khi load", nil, function(v) cfg.AutoMonthly = v end)
 toggle(tSet, "Auto Reconnect khi kick", nil, function(v) cfg.AutoReconnect = v end)
 button(tSet, "Rejoin server", function() Teleport:Teleport(game.PlaceId, LP) end)
 button(tSet, "Gửi webhook test", function() sendHook("Atlas Reloaded", "Test webhook OK") end)
@@ -1192,7 +1220,7 @@ button(tSet, "Unload script", function()
 end)
 
 openTab("Farm")
-log("Success", "GUI sẵn sàng")
+log("Success", "GUI sẵn sàng, " .. tostring(tabOrder) .. " tab")
 
 task.spawn(function()
 	while root.Parent do
@@ -1210,20 +1238,21 @@ task.spawn(function()
 	local t = 0
 	repeat task.wait(0.5); t = t + 1 until WS:FindFirstChild("Flowers") or t > 30
 
-	notify("Atlas Reloaded", "Đã load. Chọn field rồi bật Autofarm.", 6)
+	notify("Atlas Reloaded v" .. VERSION, "Đã load.", 6)
 	setStatus("Sẵn sàng")
 	log("Success", "Script sẵn sàng")
 
-	task.spawn(loopFarm)
-	task.spawn(loopTokens)
-	task.spawn(loopDig)
-	task.spawn(loopSprinkler)
-	task.spawn(loopSprout)
-	task.spawn(loopPuff)
-	task.spawn(loopCombat)
-	task.spawn(loopQuest)
-	task.spawn(loopPlanter)
-	task.spawn(loopToys)
+	if cfg.AutoStart then
+		local fl = fieldList()
+		for _, f in ipairs(fl) do fields[f] = true end
+		setFlag("Farm", true)
+		setFlag("Convert", true)
+		log("Success", "Tự farm: đã chọn " .. #fl .. " field, bật farm + convert")
+	end
+
+	if cfg.AutoMonthly then
+		setAutoMonthly(true)
+	end
 
 	task.wait(3)
 	guard(claimReward, "daily")
