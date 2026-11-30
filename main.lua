@@ -1,8 +1,7 @@
 --[[
-	ATLAS RELOADED v1.9
-	- Tự farm khi load + tự bật Auto Monthly khi load
-	- Log phiên bản để xác nhận file đang chạy
-	- Sidebar 1 layout, toggle spawn vòng lặp
+	ATLAS RELOADED v2.0
+	- Sửa ZIndex: phần tử con luôn nằm trên khung cha (GUI hiện đầy đủ)
+	- Sửa chọn field: fields là set khoá chuỗi, dùng pickField()
 ]]
 
 if _G.__AtlasReloaded then
@@ -22,7 +21,7 @@ local Http        = cloneref(game:GetService("HttpService"))
 local VirtualUser = cloneref(game:GetService("VirtualUser"))
 local Teleport    = cloneref(game:GetService("TeleportService"))
 
-local VERSION = "1.9"
+local VERSION = "2.0"
 local LP = Players.LocalPlayer
 local MOBILE = UIS.TouchEnabled and not UIS.KeyboardEnabled
 
@@ -73,6 +72,7 @@ local function log(level, msg)
 		l.TextXAlignment = Enum.TextXAlignment.Left
 		l.TextColor3 = LOG_COLOR[level] or LOG_COLOR.Info
 		l.Text = line
+		l.ZIndex = 60
 		l.Parent = logScroll
 		local kids = logScroll:GetChildren()
 		if #kids > LOG_MAX + 2 then
@@ -243,6 +243,13 @@ local function fieldList()
 	return out
 end
 
+local function pickField()
+	local list = {}
+	for k in pairs(fields) do list[#list + 1] = k end
+	if #list == 0 then return nil end
+	return list[math.random(#list)]
+end
+
 local function nameOf(inst)
 	local a = inst:GetAttribute("Field")
 	if type(a) == "string" then return a end
@@ -379,11 +386,11 @@ local lastFarmField
 local function loopFarm()
 	log("Success", "Autofarm bắt đầu")
 	while run.Farm and alive() do
-		if #fields == 0 then
+		local field = pickField()
+		if not field then
 			setStatus("Chưa chọn field")
 			task.wait(0.6)
 		else
-			local field = fields[math.random(#fields)]
 			local fl = flowersIn(field)
 			if #fl > 0 then
 				if field ~= lastFarmField then
@@ -771,7 +778,12 @@ local T = {
 local function mk(class, props, parent)
 	local o = Instance.new(class)
 	for k, v in pairs(props) do o[k] = v end
-	if parent then o.Parent = parent end
+	if parent then
+		if props.ZIndex == nil and parent:IsA("GuiObject") then
+			o.ZIndex = math.min(parent.ZIndex + 1, 2000)
+		end
+		o.Parent = parent
+	end
 	return o
 end
 
@@ -798,20 +810,20 @@ local console = mk("Frame", {
 corner(console, 10); stroke(console, T.stroke)
 
 local conHead = mk("Frame", {
-	Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = T.panel, BorderSizePixel = 0, ZIndex = 51,
+	Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = T.panel, BorderSizePixel = 0,
 }, console)
 corner(conHead, 10)
 mk("TextLabel", {
 	Size = UDim2.new(1, -120, 1, 0), Position = UDim2.fromOffset(10, 0), BackgroundTransparency = 1,
 	Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = T.accent,
-	TextXAlignment = Enum.TextXAlignment.Left, Text = "CONSOLE  •  v" .. VERSION, ZIndex = 52,
+	TextXAlignment = Enum.TextXAlignment.Left, Text = "CONSOLE  •  v" .. VERSION,
 }, conHead)
 
 local function cbtn(text, x, cb)
 	local b = mk("TextButton", {
 		Size = UDim2.fromOffset(46, 18), Position = UDim2.new(1, x, 0.5, -9),
 		BackgroundColor3 = T.row, BorderSizePixel = 0, Font = Enum.Font.Gotham,
-		TextSize = 10, TextColor3 = T.text, Text = text, AutoButtonColor = false, ZIndex = 52,
+		TextSize = 10, TextColor3 = T.text, Text = text, AutoButtonColor = false,
 	}, conHead)
 	corner(b, 6)
 	b.MouseButton1Click:Connect(cb)
@@ -836,7 +848,7 @@ cbtn("–", -12, function() console.Visible = false end)
 logScroll = mk("ScrollingFrame", {
 	Size = UDim2.new(1, -8, 1, -32), Position = UDim2.fromOffset(4, 28),
 	BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 2,
-	CanvasSize = UDim2.new(), ZIndex = 51,
+	CanvasSize = UDim2.new(), ZIndex = 55,
 }, console)
 mk("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 1) }, logScroll)
 
@@ -844,7 +856,7 @@ for _, entry in ipairs(logStore) do
 	mk("TextLabel", {
 		Size = UDim2.new(1, -10, 0, 15), BackgroundTransparency = 1, Font = Enum.Font.Code,
 		TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left,
-		TextColor3 = LOG_COLOR[entry.level] or LOG_COLOR.Info, Text = entry.text, ZIndex = 51,
+		TextColor3 = LOG_COLOR[entry.level] or LOG_COLOR.Info, Text = entry.text, ZIndex = 60,
 	}, logScroll)
 end
 logScroll.CanvasSize = UDim2.new(0, 0, 0, (#logStore + 2) * 15 + 8)
@@ -857,23 +869,23 @@ local main = mk("Frame", {
 corner(main, 12); stroke(main, T.accent)
 
 local header = mk("Frame", {
-	Size = UDim2.new(1, 0, 0, 42), BackgroundColor3 = T.panel, BorderSizePixel = 0, ZIndex = 11,
+	Size = UDim2.new(1, 0, 0, 42), BackgroundColor3 = T.panel, BorderSizePixel = 0,
 }, main)
 corner(header, 12)
 mk("Frame", { Size = UDim2.new(1, 0, 0, 12), Position = UDim2.new(0, 0, 1, -12),
-	BackgroundColor3 = T.panel, BorderSizePixel = 0, ZIndex = 11 }, header)
+	BackgroundColor3 = T.panel, BorderSizePixel = 0 }, header)
 
 mk("TextLabel", {
 	Size = UDim2.new(1, -150, 1, 0), Position = UDim2.fromOffset(14, 0), BackgroundTransparency = 1,
 	Font = Enum.Font.GothamBold, TextSize = 15, TextXAlignment = Enum.TextXAlignment.Left,
-	TextColor3 = T.accent, Text = "ATLAS RELOADED  •  v" .. VERSION, ZIndex = 12,
+	TextColor3 = T.accent, Text = "ATLAS RELOADED  •  v" .. VERSION,
 }, header)
 
 local function hbtn(text, x, cb)
 	local b = mk("TextButton", {
 		Size = UDim2.fromOffset(28, 28), Position = UDim2.new(1, x, 0.5, -14),
 		BackgroundColor3 = T.row, BorderSizePixel = 0, Font = Enum.Font.GothamBold,
-		TextSize = 12, TextColor3 = T.text, Text = text, AutoButtonColor = false, ZIndex = 12,
+		TextSize = 12, TextColor3 = T.text, Text = text, AutoButtonColor = false,
 	}, header)
 	corner(b, 7); stroke(b)
 	b.MouseButton1Click:Connect(cb)
@@ -904,39 +916,39 @@ end
 
 local sidebar = mk("Frame", {
 	Size = UDim2.new(0, 116, 1, -52), Position = UDim2.fromOffset(8, 48),
-	BackgroundColor3 = T.panel, BorderSizePixel = 0, ZIndex = 11,
+	BackgroundColor3 = T.panel, BorderSizePixel = 0,
 }, main)
 corner(sidebar, 10)
 
 local sideScroll = mk("ScrollingFrame", {
 	Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0,
-	ScrollBarThickness = 3, CanvasSize = UDim2.new(), ZIndex = 11,
+	ScrollBarThickness = 3, CanvasSize = UDim2.new(),
 }, sidebar)
 mk("UIPadding", { PaddingTop = UDim.new(0, 6) }, sideScroll)
 mk("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, sideScroll)
 
 local content = mk("Frame", {
 	Size = UDim2.new(1, -136, 1, -96), Position = UDim2.fromOffset(128, 48),
-	BackgroundTransparency = 1, ZIndex = 11,
+	BackgroundTransparency = 1,
 }, main)
 
 local statusLbl = mk("TextLabel", {
 	Size = UDim2.new(1, -136, 0, 18), Position = UDim2.new(0, 128, 1, -44),
 	BackgroundTransparency = 1, Font = Enum.Font.Gotham, TextSize = 11,
-	TextColor3 = T.sub, TextXAlignment = Enum.TextXAlignment.Left, Text = "Idle", ZIndex = 12,
+	TextColor3 = T.sub, TextXAlignment = Enum.TextXAlignment.Left, Text = "Idle",
 }, main)
 
 mk("TextLabel", {
 	Size = UDim2.new(1, -136, 0, 18), Position = UDim2.new(0, 128, 1, -26),
 	BackgroundTransparency = 1, Font = Enum.Font.Gotham, TextSize = 11,
 	TextColor3 = T.sub, TextXAlignment = Enum.TextXAlignment.Left,
-	Text = "Real / Delta / Wave / Fluxus", ZIndex = 12,
+	Text = "Real / Delta / Wave / Fluxus",
 }, main)
 
 local reopen = mk("TextButton", {
 	Size = UDim2.fromOffset(44, 44), Position = UDim2.new(1, -58, 1, -110),
 	BackgroundColor3 = T.accent, BorderSizePixel = 0, Font = Enum.Font.GothamBold,
-	TextSize = 18, TextColor3 = T.bg, Text = "A", AutoButtonColor = false, ZIndex = 20,
+	TextSize = 18, TextColor3 = T.bg, Text = "A", AutoButtonColor = false, ZIndex = 900,
 }, root)
 corner(reopen, 22); stroke(reopen, T.bg)
 reopen.MouseButton1Click:Connect(function() main.Visible = not main.Visible end)
@@ -1087,18 +1099,18 @@ end
 
 local function multi(parent, text, options, store)
 	local wrap = mk("Frame", {
-		Size = UDim2.new(1, -12, 0, 32), BackgroundColor3 = T.row, BorderSizePixel = 0, ZIndex = 2,
+		Size = UDim2.new(1, -12, 0, 32), BackgroundColor3 = T.row, BorderSizePixel = 0,
 	}, parent)
 	corner(wrap, 8)
 	local lbl = mk("TextLabel", {
 		Size = UDim2.new(1, -20, 1, 0), Position = UDim2.fromOffset(10, 0),
 		BackgroundTransparency = 1, Font = Enum.Font.Gotham, TextSize = 12,
-		TextColor3 = T.text, TextXAlignment = Enum.TextXAlignment.Left, Text = text, ZIndex = 2,
+		TextColor3 = T.text, TextXAlignment = Enum.TextXAlignment.Left, Text = text,
 	}, wrap)
 	local open = false
 	local list = mk("Frame", {
 		Size = UDim2.new(1, 0, 0, 0), Position = UDim2.new(0, 0, 1, 4),
-		BackgroundColor3 = T.panel, BorderSizePixel = 0, Visible = false, ZIndex = 30,
+		BackgroundColor3 = T.panel, BorderSizePixel = 0, Visible = false, ZIndex = 400,
 	}, wrap)
 	corner(list, 8); stroke(list)
 	mk("UIListLayout", { Padding = UDim.new(0, 2) }, list)
@@ -1109,7 +1121,7 @@ local function multi(parent, text, options, store)
 			Size = UDim2.new(1, -8, 0, 26), BackgroundColor3 = T.bg, BorderSizePixel = 0,
 			Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = T.sub,
 			TextXAlignment = Enum.TextXAlignment.Left, Text = "  " .. opt,
-			AutoButtonColor = false, ZIndex = 31,
+			AutoButtonColor = false, ZIndex = 401,
 		}, list)
 		corner(ob, 6)
 		ob.MouseButton1Click:Connect(function()
@@ -1121,7 +1133,7 @@ local function multi(parent, text, options, store)
 		end)
 	end
 
-	local btn = mk("TextButton", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", ZIndex = 3 }, wrap)
+	local btn = mk("TextButton", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", ZIndex = 402 }, wrap)
 	btn.MouseButton1Click:Connect(function()
 		open = not open
 		list.Visible = open
@@ -1250,9 +1262,7 @@ task.spawn(function()
 		log("Success", "Tự farm: đã chọn " .. #fl .. " field, bật farm + convert")
 	end
 
-	if cfg.AutoMonthly then
-		setAutoMonthly(true)
-	end
+	if cfg.AutoMonthly then setAutoMonthly(true) end
 
 	task.wait(3)
 	guard(claimReward, "daily")
