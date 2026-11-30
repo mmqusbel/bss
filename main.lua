@@ -1,7 +1,9 @@
 --[[
-	ATLAS RELOADED v2.1
-	- Sửa ZIndex: chỉ gán cho GuiObject (UICorner/UIListLayout/UIPadding được bỏ qua)
-	- Giữ nguyên: pickField, tự farm, auto monthly, console
+	ATLAS RELOADED v3.0
+	- MỘT vòng lặp di chuyển duy nhất, có ưu tiên (hết giật qua lại)
+	- Không phụ thuộc FieldZones: đọc field từ attribute/StringValue/tên hoa
+	- Cache instance + cache hoa + cache PData => hết lag
+	- Monthly: quét cả Model/Part theo tên, bán kính rộng
 ]]
 
 if _G.__AtlasReloaded then
@@ -21,7 +23,7 @@ local Http        = cloneref(game:GetService("HttpService"))
 local VirtualUser = cloneref(game:GetService("VirtualUser"))
 local Teleport    = cloneref(game:GetService("TeleportService"))
 
-local VERSION = "2.1"
+local VERSION = "3.0"
 local LP = Players.LocalPlayer
 local MOBILE = UIS.TouchEnabled and not UIS.KeyboardEnabled
 
@@ -43,7 +45,7 @@ local function fireSig(sig)
 end
 
 --============================================================
-local LOG_MAX = 200
+local LOG_MAX = 150
 local LOG_COLOR = {
 	Info = Color3.fromRGB(170, 176, 188),
 	Success = Color3.fromRGB(88, 214, 141),
@@ -81,35 +83,18 @@ local function log(level, msg)
 			end
 		end
 		logScroll.CanvasSize = UDim2.new(0, 0, 0, (#logStore + 2) * 15 + 8)
-		task.defer(function()
-			pcall(function() logScroll.CanvasPosition = Vector2.new(0, logScroll.AbsoluteCanvasSize.Y) end)
-		end)
 	end
 end
 
 logStore = {}
 log("Info", "Started — version " .. VERSION)
-log("Info", "Executor identity " .. tostring((getthreadidentity and getthreadidentity()) or 0))
-
-task.spawn(function()
-	local t0 = os.clock()
-	local fn = request or http_request or (syn and syn.request)
-	local ok = false
-	if fn then ok = pcall(fn, { Url = "https://api.github.com/zen", Method = "GET" }) end
-	local el = os.clock() - t0
-	if ok then
-		log("Success", string.format("Connected to websocket in %.2f seconds", el))
-	else
-		log("Warn", string.format("Offline mode after %.2f seconds", el))
-	end
-end)
 
 --============================================================
 local cfg = {
-	Speed = 30, StealthWalk = false, RemoteCD = 0.35, FarmDelay = 0.25, Jitter = 3,
+	Speed = 32, StealthWalk = false, RemoteCD = 0.35, FarmDelay = 0.22, Jitter = 3,
 	ConvertAt = 0.85, WaitConvert = 1.2, SproutMinRar = "Common",
-	PuffMin = 1, PuffMax = 8, AntiAfk = true, AutoReconnect = true,
-	RejoinDelay = 8, Webhook = "", Console = true, AutoStart = true, AutoMonthly = true,
+	PuffMin = 1, PuffMax = 8, AutoReconnect = true, RejoinDelay = 8,
+	Webhook = "", Console = true, AutoStart = true, AutoMonthly = true,
 }
 
 local run = {
@@ -180,29 +165,85 @@ local function travel(target)
 	if not h or not root then return end
 
 	if cfg.StealthWalk then
-		local dest = target + Vector3.new(math.random(-2, 2), 0, math.random(-2, 2))
-		h:MoveTo(dest)
-		local t0 = os.clock()
-		while my == travelToken and alive() and dist(dest) > 3 and os.clock() - t0 < 6 do task.wait(0.1) end
 		h:MoveTo(target)
+		local t0 = os.clock()
+		while my == travelToken and alive() and dist(target) > 4 and os.clock() - t0 < 4 do task.wait(0.1) end
 		return
 	end
 
 	local d = dist(target)
-	if d > 400 then
+	if d > 350 then
 		root.CFrame = CFrame.new(target)
-		task.wait(0.12)
+		task.wait(0.1)
 		return
 	end
 	root.Velocity = Vector3.zero
-	local dur = math.clamp(d / math.max(cfg.Speed, 8), 0.06, 2.2)
+	local dur = math.clamp(d / math.max(cfg.Speed, 10), 0.06, 1.6)
 	local tw = Tween:Create(root, TweenInfo.new(dur, Enum.EasingStyle.Linear), { CFrame = CFrame.new(target) })
 	tw:Play()
 	local t0 = os.clock()
-	while tw.PlaybackState == Enum.PlaybackState.Playing and os.clock() - t0 < dur + 1 do task.wait(0.03) end
+	while tw.PlaybackState == Enum.PlaybackState.Playing and os.clock() - t0 < dur + 0.6 do task.wait(0.04) end
 end
 
 local function setStatus(s) statusText = s end
+
+--============================================================
+-- CACHE
+--============================================================
+local snap, snapAt = {}, 0
+local function getSnap()
+	if os.clock() - snapAt > 2 then
+		snap = WS:GetDescendants()
+		snapAt = os.clock()
+	end
+	return snap
+end
+
+local function positionOf(o)
+	if o:IsA("BasePart") then return o.Position end
+	if o:IsA("Model") and o.PrimaryPart then return o.PrimaryPart.Position end
+	return nil
+end
+
+local function nearestIn(list, folder, radius)
+	local a = pos()
+	if not a or not folder then return nil end
+	local best, bp, bd = nil, nil, radius or 200
+	for _, o in ipairs(folder:GetChildren()) do
+		local p = positionOf(o)
+		if p then
+			local nm = o.Name:lower()
+			for _, n in ipairs(list) do
+				if nm:find(n:lower(), 1, true) then
+					local d = (p - a).Magnitude
+					if d < bd then bd, best, bp = d, o, p end
+					break
+				end
+			end
+		end
+	end
+	return best, bp
+end
+
+local function scanSnap(list, radius)
+	local a = pos()
+	if not a then return nil end
+	local best, bp, bd = nil, nil, radius or 200
+	for _, o in ipairs(getSnap()) do
+		local p = positionOf(o)
+		if p then
+			local nm = o.Name:lower()
+			for _, n in ipairs(list) do
+				if nm:find(n:lower(), 1, true) then
+					local d = (p - a).Magnitude
+					if d < bd then bd, best, bp = d, o, p end
+					break
+				end
+			end
+		end
+	end
+	return best, bp
+end
 
 --============================================================
 local KNOWN_FIELDS = {
@@ -210,30 +251,49 @@ local KNOWN_FIELDS = {
 	"Strawberry","Pineapple","Pine Tree","Rose","Pumpkin","Cactus","Stump","Coconut","Pepper",
 }
 
-local function zone(field)
-	local z = WS:FindFirstChild("FieldZones")
-	return z and z:FindFirstChild(field)
+local function fieldOfFlower(f)
+	local a = f:GetAttribute("Field")
+	if type(a) == "string" then return a end
+	for _, n in ipairs({ "Field", "FieldName", "FieldType" }) do
+		local v = f:FindFirstChild(n)
+		if v and v:IsA("StringValue") then return v.Value end
+	end
+	local nm = f.Name
+	for _, n in ipairs(KNOWN_FIELDS) do
+		if nm:find(n, 1, true) then return n end
+	end
+	return nil
 end
 
-local function fieldAt(p)
-	local z = WS:FindFirstChild("FieldZones")
-	if not z or not p then return "?" end
-	local best, bd
-	for _, c in ipairs(z:GetChildren()) do
-		if c:IsA("BasePart") then
-			local d = (c.Position - p).Magnitude
-			if not bd or d < bd then bd, best = d, c.Name end
+local flowerCache, flowerCacheAt = {}, 0
+
+local function flowersFor(field)
+	if os.clock() - flowerCacheAt > 5 then
+		flowerCache = {}
+		flowerCacheAt = os.clock()
+		local folder = WS:FindFirstChild("Flowers")
+		if folder then
+			for _, f in ipairs(folder:GetChildren()) do
+				local fld = fieldOfFlower(f)
+				local p = positionOf(f)
+				if fld and p then
+					local t = flowerCache[fld]
+					if not t then t = {}; flowerCache[fld] = t end
+					t[#t + 1] = p
+				end
+			end
 		end
 	end
-	return best or "?"
+	return flowerCache[field] or {}
 end
 
 local function fieldList()
 	local out, seen = {}, {}
-	local z = WS:FindFirstChild("FieldZones")
-	if z then
-		for _, c in ipairs(z:GetChildren()) do
-			if not seen[c.Name] then seen[c.Name] = true; out[#out + 1] = c.Name end
+	local folder = WS:FindFirstChild("Flowers")
+	if folder then
+		for _, f in ipairs(folder:GetChildren()) do
+			local fld = fieldOfFlower(f)
+			if fld and not seen[fld] then seen[fld] = true; out[#out + 1] = fld end
 		end
 	end
 	for _, n in ipairs(KNOWN_FIELDS) do
@@ -250,80 +310,13 @@ local function pickField()
 	return list[math.random(#list)]
 end
 
-local function nameOf(inst)
-	local a = inst:GetAttribute("Field")
-	if type(a) == "string" then return a end
-	local v = inst:FindFirstChild("Field")
-	if v and v:IsA("StringValue") then return v.Value end
-	for _, n in ipairs(KNOWN_FIELDS) do
-		if inst.Name:find(n, 1, true) then return n end
-	end
-	return nil
-end
-
-local function flowersIn(field)
-	local out = {}
-	local folder = WS:FindFirstChild("Flowers")
-	if not folder then return out end
-	local z = zone(field)
-	local zp, zs
-	if z and z:IsA("BasePart") then zp, zs = z.Position, z.Size end
-	for _, f in ipairs(folder:GetChildren()) do
-		local p
-		if f:IsA("BasePart") then p = f.Position
-		elseif f:IsA("Model") and f.PrimaryPart then p = f.PrimaryPart.Position end
-		if p then
-			local ok = (nameOf(f) == field)
-			if not ok and zp then
-				local d = p - zp
-				ok = math.abs(d.X) <= zs.X / 2 and math.abs(d.Z) <= zs.Z / 2
-			end
-			if ok then out[#out + 1] = p end
-		end
-	end
-	return out
-end
-
-local function nearestNamed(list, folder, maxDist)
-	local best, bd = nil, maxDist or 250
-	local a = pos()
-	if not a or not folder then return nil end
-	for _, name in ipairs(list) do
-		local c = folder:FindFirstChild(name)
-		if c then
-			for _, o in ipairs(c:GetChildren()) do
-				local p = o:IsA("BasePart") and o.Position
-				if p then
-					local d = (p - a).Magnitude
-					if d < bd then bd, best = d, o end
-				end
-			end
-		end
-	end
-	return best
-end
-
-local function scanWorld(names, radius)
-	local a = pos()
-	if not a then return nil end
-	local myChar = LP.Character
-	local best, bd = nil, radius or 300
-	for _, o in ipairs(WS:GetDescendants()) do
-		if o:IsA("BasePart") and not (myChar and o:IsDescendantOf(myChar)) then
-			for _, n in ipairs(names) do
-				if o.Name:lower():find(n:lower(), 1, true) then
-					local d = (o.Position - a).Magnitude
-					if d < bd then bd, best = d, o end
-					break
-				end
-			end
-		end
-	end
-	return best
-end
-
 --============================================================
+local pdataRef, pdataAt = nil, 0
+
 local function pdata()
+	if pdataRef and pdataRef.IStats then return pdataRef end
+	if os.clock() - pdataAt < 2 then return pdataRef end
+	pdataAt = os.clock()
 	local pg = LP:FindFirstChild("PlayerGui")
 	local ui = pg and pg:FindFirstChild("UI")
 	if not ui then return nil end
@@ -331,7 +324,7 @@ local function pdata()
 		local env = guard(getsenv, ch)
 		if type(env) == "table" then
 			local g = env._G
-			if type(g) == "table" and g.PData then return g.PData end
+			if type(g) == "table" and g.PData then pdataRef = g.PData; return pdataRef end
 		end
 	end
 	return nil
@@ -342,77 +335,28 @@ local function pollenRatio()
 	if d and d.IStats and d.IStats.Capacity and d.IStats.Capacity > 0 then
 		return (d.IStats.Pollen or 0) / d.IStats.Capacity
 	end
-	local a, b
-	local pg = LP:FindFirstChild("PlayerGui")
-	if pg then
-		for _, l in ipairs(pg:GetDescendants()) do
-			if l:IsA("TextLabel") then
-				local x, y = l.Text:match("^(%d+)%s*/%s*(%d+)$")
-				if x and y and tonumber(y) > 0 then a, b = tonumber(x), tonumber(y) end
-			end
-		end
-	end
-	if a and b then return a / b end
 	return 0
 end
 
 local function convertNow()
 	setStatus("Đang convert")
 	log("Info", "Converting at hive")
-	if useItem("Instant Converter") then
-		log("Success", "Instant Converter dùng xong")
-		return true
-	end
+	if useItem("Instant Converter") then return true end
 	local hives = WS:FindFirstChild("Hives")
 	local hive = hives and hives:FindFirstChild(LP.Name)
-	if not hive then
-		log("Warn", "Không thấy hive")
-		return false
-	end
+	if not hive then log("Warn", "Không thấy hive"); return false end
 	travel(hive.Position + Vector3.new(0, 3, 0))
 	task.wait(cfg.WaitConvert)
 	for _, o in ipairs(hive:GetDescendants()) do
 		if o:IsA("ProximityPrompt") then
 			firePrompt(o)
-			task.wait(0.25)
+			task.wait(0.2)
 		end
 	end
 	return true
 end
 
 --============================================================
-local lastFarmField
-
-local function loopFarm()
-	log("Success", "Autofarm bắt đầu")
-	while run.Farm and alive() do
-		local field = pickField()
-		if not field then
-			setStatus("Chưa chọn field")
-			task.wait(0.6)
-		else
-			local fl = flowersIn(field)
-			if #fl > 0 then
-				if field ~= lastFarmField then
-					log("Info", "Farming flower in " .. field)
-					lastFarmField = field
-				end
-				setStatus("Farm: " .. field)
-				local t = fl[math.random(#fl)]
-				travel(t + Vector3.new(math.random(-cfg.Jitter, cfg.Jitter), 0, math.random(-cfg.Jitter, cfg.Jitter)))
-				task.wait(cfg.FarmDelay + math.random() * 0.35)
-			else
-				setStatus("Không thấy hoa: " .. field)
-				task.wait(0.6)
-			end
-		end
-		if run.Convert and pollenRatio() >= cfg.ConvertAt then convertNow() end
-		task.wait(0.05)
-	end
-	setStatus("Farm: OFF")
-	log("Info", "Autofarm dừng")
-end
-
 local TOKENS = {
 	PopStar = { "PopStar" }, ScorchingStar = { "ScorchingStar" }, GuidingStar = { "GuidingStar" },
 	Balloon = { "Balloon" }, Bubble = { "Bubble" }, Fire = { "Fire" }, Coconut = { "Coconut" },
@@ -420,60 +364,38 @@ local TOKENS = {
 	Leaf = { "Leaf" }, Mark = { "Mark" },
 }
 
-local lastTokenKey
-
-local function loopTokens()
-	while (run.PopStar or run.ScorchingStar or run.GuidingStar or run.Balloon or run.Bubble
-		or run.Fire or run.Coconut or run.Meteor or run.Firefly or run.FuzzBomb or run.Leaf or run.Mark) and alive() do
-		local wanted = {}
-		for k in pairs(TOKENS) do
-			if run[k] then
-				for _, n in ipairs(TOKENS[k]) do wanted[#wanted + 1] = n end
-			end
-		end
-		local target
-		local own = WS:FindFirstChild("Tokens")
-		if own and own:FindFirstChild(LP.Name) then target = nearestNamed(wanted, own[LP.Name], 220) end
-		if not target then target = nearestNamed(wanted, WS:FindFirstChild("ServerTokens"), 220) end
-		if not target then target = nearestNamed(wanted, WS:FindFirstChild("ServerEffects"), 220) end
-		if not target then target = scanWorld(wanted, 160) end
-		if target then
-			local key = target.Name .. fieldAt(target.Position)
-			if key ~= lastTokenKey then
-				log("Info", "Farming " .. target.Name .. " in " .. fieldAt(target.Position))
-				lastTokenKey = key
-			end
-			setStatus("Nhặt: " .. target.Name)
-			travel(target.Position + Vector3.new(0, 1.5, 0))
-			task.wait(0.1)
-		else
-			task.wait(0.45)
-		end
-		task.wait(0.05)
-	end
-end
-
-local function loopDig()
-	while run.Dig and alive() do
-		local t = scanWorld({ "DigSpot", "DiggingSpot", "DirtPile", "Dig" }, 260)
-		if t then
-			log("Info", "Digging in " .. fieldAt(t.Position))
-			setStatus("Đào")
-			travel(t.Position + Vector3.new(0, 1, 0))
-			task.wait(0.3)
-		else
-			task.wait(0.8)
+local function wantedTokens()
+	local out = {}
+	for k in pairs(TOKENS) do
+		if run[k] then
+			for _, n in ipairs(TOKENS[k]) do out[#out + 1] = n end
 		end
 	end
+	return out
 end
 
-local function loopSprinkler()
-	while run.Sprinkler and alive() do
-		setStatus("Sprinkler")
-		if useItem("Sprinkler") then log("Info", "Sprinkler placed") end
-		task.wait(14 + math.random() * 4)
+local function findToken()
+	local wanted = wantedTokens()
+	if #wanted == 0 then return nil end
+	local t = WS:FindFirstChild("Tokens")
+	if t and t:FindFirstChild(LP.Name) then
+		local o, p = nearestIn(wanted, t[LP.Name], 200)
+		if o then return o, p end
 	end
+	local st = WS:FindFirstChild("ServerTokens")
+	if st then
+		local o, p = nearestIn(wanted, st, 200)
+		if o then return o, p end
+	end
+	local se = WS:FindFirstChild("ServerEffects")
+	if se then
+		local o, p = nearestIn(wanted, se, 150)
+		if o then return o, p end
+	end
+	return scanSnap(wanted, 120)
 end
+
+local MOB_NAMES = { "Ladybug","Rhino Beetle","Mantis","Scorpion","Werewolf","Cave Monster","King Beetle","Spider","Stump Snail" }
 
 local RARITY = { common = 1, rare = 2, epic = 3, legendary = 4, mythic = 5, divine = 6 }
 
@@ -485,54 +407,54 @@ local function rarityOf(name)
 	return best, bv
 end
 
-local function loopSprout()
-	while run.Sprout and alive() do
-		local best, br = nil, RARITY[(cfg.SproutMinRar or "Common"):lower()] or 1
-		for _, o in ipairs(WS:GetDescendants()) do
-			if o:IsA("Model") and o.Name:lower():find("sprout", 1, true) and o.PrimaryPart then
+local function findSprout()
+	local minR = RARITY[(cfg.SproutMinRar or "Common"):lower()] or 1
+	local a = pos()
+	if not a then return nil end
+	local best, bp, bd = nil, nil, 250
+	for _, o in ipairs(getSnap()) do
+		if o:IsA("Model") and o.Name:lower():find("sprout", 1, true) then
+			local p = positionOf(o)
+			if p then
 				local _, r = rarityOf(o.Name)
-				if r >= br then best = o.PrimaryPart end
+				local d = (p - a).Magnitude
+				if r >= minR and d < bd then bd, best, bp = d, o, p end
 			end
 		end
-		if best then
-			local rar = rarityOf(best.Parent and best.Parent.Name or "")
-			log("Info", "Farming " .. rar .. " sprout in " .. fieldAt(best.Position))
-			setStatus("Sprout")
-			travel(best.Position + Vector3.new(0, 2, 0))
-			task.wait(0.6)
-		else
-			task.wait(1.2)
-		end
 	end
+	return best, bp
 end
 
-local function loopPuff()
-	while run.Puff and alive() do
-		local t
-		for _, o in ipairs(WS:GetDescendants()) do
-			if o:IsA("Model") and o.Name:lower():find("puffshroom", 1, true) and o.PrimaryPart then
+local function findPuff()
+	local a = pos()
+	if not a then return nil end
+	local best, bp, bd = nil, nil, 250
+	for _, o in ipairs(getSnap()) do
+		if o:IsA("Model") and o.Name:lower():find("puffshroom", 1, true) then
+			local p = positionOf(o)
+			if p then
 				local lvl = tonumber(o:GetAttribute("Level") or o.Name:match("(%d+)")) or 1
-				if lvl >= cfg.PuffMin and lvl <= cfg.PuffMax then t = o; break end
+				local d = (p - a).Magnitude
+				if lvl >= cfg.PuffMin and lvl <= cfg.PuffMax and d < bd then bd, best, bp = d, o, p end
 			end
 		end
-		if t then
-			local lvl = tonumber(t:GetAttribute("Level") or t.Name:match("(%d+)")) or 1
-			local rar = rarityOf(t.Name)
-			log("Info", string.format("Farming lvl %d %s puffshroom in %s", lvl, rar, fieldAt(t.PrimaryPart.Position)))
-			setStatus("Puffshroom")
-			travel(t.PrimaryPart.Position + Vector3.new(0, 2, 0))
-			task.wait(0.5)
-		else
-			task.wait(1.2)
-		end
 	end
+	return best, bp
 end
 
-local MOB_NAMES = { "Ladybug","Rhino Beetle","Mantis","Scorpion","Werewolf","Cave Monster","King Beetle","Spider","Stump Snail" }
+local function findMob()
+	local names = {}
+	if run.Mobs then for _, n in ipairs(MOB_NAMES) do names[#names + 1] = n end end
+	if run.Vicious then names[#names + 1] = "Vicious Bee" end
+	if run.Windy then names[#names + 1] = "Windy Bee" end
+	if run.Crab then names[#names + 1] = "Coconut Crab" end
+	if run.Mondo then names[#names + 1] = "Mondo Chick" end
+	if run.Snail then names[#names + 1] = "Stump Snail" end
+	if #names == 0 then return nil end
+	return scanSnap(names, 120)
+end
 
-local function attackTarget(part)
-	if not part then return end
-	travel(part.Position + Vector3.new(0, 2, 0))
+local function attack()
 	local c = char()
 	local tool = c and c:FindFirstChildWhichIsA("Tool")
 	if tool then
@@ -545,96 +467,177 @@ local function attackTarget(part)
 	end
 end
 
-local function loopCombat()
-	while (run.Mobs or run.Vicious or run.Windy or run.Crab or run.Mondo or run.Snail) and alive() do
-		local names = {}
-		if run.Mobs then for _, n in ipairs(MOB_NAMES) do names[#names + 1] = n end end
-		if run.Vicious then names[#names + 1] = "Vicious Bee" end
-		if run.Windy then names[#names + 1] = "Windy Bee" end
-		if run.Crab then names[#names + 1] = "Coconut Crab" end
-		if run.Mondo then names[#names + 1] = "Mondo Chick" end
-		if run.Snail then names[#names + 1] = "Stump Snail" end
-		local t = scanWorld(names, 200)
-		if t then
-			log("Info", "Attacking " .. t.Name)
-			setStatus("Đánh: " .. t.Name)
-			attackTarget(t)
+--============================================================
+-- VÒNG LẶP CHÍNH DUY NHẤT
+--============================================================
+local lastLog = {}
+local function logThrottled(key, level, msg, gap)
+	gap = gap or 3
+	if os.clock() - (lastLog[key] or 0) < gap then return end
+	lastLog[key] = os.clock()
+	log(level, msg)
+end
+
+local function mainLoop()
+	while true do
+		if alive() then
+			local did = false
+
+			if run.Convert and pollenRatio() >= cfg.ConvertAt then
+				convertNow()
+				did = true
+			end
+
+			if not did then
+				local tok, tp = findToken()
+				if tok and tp then
+					setStatus("Nhặt: " .. tok.Name)
+					logThrottled("tok" .. tok.Name, "Info", "Farming " .. tok.Name, 4)
+					travel(tp + Vector3.new(0, 1.5, 0))
+					did = true
+				end
+			end
+
+			if not did and run.Dig then
+				local d, dp = scanSnap({ "DigSpot", "DiggingSpot", "DirtPile" }, 200)
+				if d and dp then
+					setStatus("Đào")
+					logThrottled("dig", "Info", "Digging", 4)
+					travel(dp + Vector3.new(0, 1, 0))
+					did = true
+				end
+			end
+
+			if not did and run.Sprout then
+				local s, sp = findSprout()
+				if s and sp then
+					local rar = rarityOf(s.Name)
+					setStatus("Sprout: " .. rar)
+					logThrottled("sprout", "Info", "Farming " .. rar .. " sprout", 4)
+					travel(sp + Vector3.new(0, 2, 0))
+					did = true
+				end
+			end
+
+			if not did and run.Puff then
+				local p, pp = findPuff()
+				if p and pp then
+					local lvl = tonumber(p:GetAttribute("Level") or p.Name:match("(%d+)")) or 1
+					local rar = rarityOf(p.Name)
+					setStatus("Puff lvl " .. lvl)
+					logThrottled("puff", "Info", string.format("Farming lvl %d %s puffshroom", lvl, rar), 4)
+					travel(pp + Vector3.new(0, 2, 0))
+					did = true
+				end
+			end
+
+			if not did and (run.Mobs or run.Vicious or run.Windy or run.Crab or run.Mondo or run.Snail) then
+				local m, mp = findMob()
+				if m and mp then
+					setStatus("Đánh: " .. m.Name)
+					logThrottled("mob" .. m.Name, "Info", "Attacking " .. m.Name, 4)
+					travel(mp + Vector3.new(0, 2, 0))
+					attack()
+					did = true
+				end
+			end
+
+			if not did and run.Farm then
+				local field = pickField()
+				if field then
+					local fl = flowersFor(field)
+					if #fl > 0 then
+						local t = fl[math.random(#fl)]
+						setStatus("Farm: " .. field)
+						logThrottled("field", "Info", "Farming flower in " .. field, 5)
+						travel(t + Vector3.new(math.random(-cfg.Jitter, cfg.Jitter), 0, math.random(-cfg.Jitter, cfg.Jitter)))
+						task.wait(cfg.FarmDelay + math.random() * 0.25)
+						did = true
+					end
+				end
+			end
+
+			if not did then task.wait(0.25) end
+			task.wait(0.05)
 		else
-			task.wait(0.6)
+			task.wait(0.4)
 		end
-		task.wait(0.15)
+	end
+end
+
+local function loopSprinkler()
+	while true do
+		if run.Sprinkler and alive() then
+			useItem("Sprinkler")
+			task.wait(15 + math.random() * 4)
+		else
+			task.wait(1)
+		end
 	end
 end
 
 local function loopQuest()
-	while run.Quest and alive() do
-		local npcs = WS:FindFirstChild("NPCs")
-		local remotes = RS:FindFirstChild("Remotes")
-		local q = remotes and remotes:FindFirstChild("Quest")
-		if npcs and q then
-			for _, n in ipairs(npcs:GetChildren()) do
-				if n:FindFirstChild("Pad") then
-					setStatus("Quest: " .. n.Name)
-					fire(q, "quest:" .. n.Name, n.Name)
-					task.wait(0.4)
+	while true do
+		if run.Quest and alive() then
+			local npcs = WS:FindFirstChild("NPCs")
+			local remotes = RS:FindFirstChild("Remotes")
+			local q = remotes and remotes:FindFirstChild("Quest")
+			if npcs and q then
+				for _, n in ipairs(npcs:GetChildren()) do
+					if n:FindFirstChild("Pad") then
+						fire(q, "quest:" .. n.Name, n.Name)
+						task.wait(0.3)
+					end
 				end
+				log("Success", "Quest pass xong 1 vòng")
 			end
-			log("Success", "Quest pass xong 1 vòng")
+			task.wait(4)
+		else
+			task.wait(1)
 		end
-		task.wait(4)
 	end
 end
 
 local function loopPlanter()
-	while run.Planter and alive() do
-		for _, p in ipairs(planters) do
-			log("Info", "Planting " .. p)
-			useItem(p)
-			task.wait(1.2)
+	while true do
+		if run.Planter and alive() then
+			for _, p in ipairs(planters) do
+				useItem(p)
+				task.wait(1.2)
+			end
+			for _, o in ipairs(getSnap()) do
+				if o:IsA("ProximityPrompt") and o.ActionText:lower():find("harvest") then firePrompt(o) end
+			end
+			task.wait(3)
+		else
+			task.wait(1)
 		end
-		for _, o in ipairs(WS:GetDescendants()) do
-			if o:IsA("ProximityPrompt") and o.ActionText:lower():find("harvest") then firePrompt(o) end
-		end
-		task.wait(3)
 	end
 end
 
 local function loopToys()
-	while run.Toys and alive() do
-		setStatus("Toys")
-		useItem("Field Booster")
-		task.wait(1)
-		useItem("Dispenser")
-		task.wait(1)
-		local pg = LP:FindFirstChild("PlayerGui")
-		if pg then
-			for _, l in ipairs(pg:GetDescendants()) do
-				if l:IsA("TextButton") and (l.Text:find("Match") or l.Name:find("Memory")) then
-					fireSig(l.MouseButton1Click)
+	while true do
+		if run.Toys and alive() then
+			useItem("Field Booster")
+			task.wait(1)
+			useItem("Dispenser")
+			task.wait(1)
+			local pg = LP:FindFirstChild("PlayerGui")
+			if pg then
+				for _, l in ipairs(pg:GetDescendants()) do
+					if l:IsA("TextButton") and (l.Text:find("Match") or l.Name:find("Memory")) then
+						fireSig(l.MouseButton1Click)
+					end
 				end
 			end
+			task.wait(5)
+		else
+			task.wait(1)
 		end
-		log("Info", "Toys pass xong")
-		task.wait(5)
 	end
 end
 
---============================================================
-local LOOP_MAP = {
-	Farm = loopFarm, Sprinkler = loopSprinkler, Dig = loopDig,
-	PopStar = loopTokens, ScorchingStar = loopTokens, GuidingStar = loopTokens,
-	Balloon = loopTokens, Bubble = loopTokens, Fire = loopTokens, Coconut = loopTokens,
-	Meteor = loopTokens, Firefly = loopTokens, FuzzBomb = loopTokens, Leaf = loopTokens, Mark = loopTokens,
-	Sprout = loopSprout, Puff = loopPuff,
-	Mobs = loopCombat, Vicious = loopCombat, Windy = loopCombat, Crab = loopCombat,
-	Mondo = loopCombat, Snail = loopCombat,
-	Quest = loopQuest, Planter = loopPlanter, Toys = loopToys,
-}
-
-local function setFlag(key, v)
-	run[key] = v
-	if v and LOOP_MAP[key] then task.spawn(LOOP_MAP[key]) end
-end
+local function setFlag(key, v) run[key] = v end
 
 --============================================================
 local function clickGui(pattern)
@@ -655,20 +658,35 @@ end
 
 local function claimReward(kind)
 	setStatus("Claim " .. kind)
-	log("Info", "Claiming " .. kind .. " reward")
+	log("Info", "Claiming " .. kind)
 	local patterns = kind == "monthly"
-		and { "monthly", "tháng", "monthlygift", "monthlyreward" }
-		or { "daily", "hằng ngày", "dailyreward" }
+		and { "monthly", "tháng" }
+		or { "daily", "hằng ngày" }
 
-	local hits = 0
-	for _, p in ipairs(patterns) do hits = hits + clickGui(p) end
-	if hits > 0 then log("Success", "Bấm " .. hits .. " nút GUI " .. kind) end
+	for _, p in ipairs(patterns) do clickGui(p) end
 
-	local obj = scanWorld({ "MonthlyGift", "MonthlyReward", "DailyReward", "GiftBox" }, 400)
-	if obj then
-		log("Info", "Đi tới " .. obj.Name .. " trong " .. fieldAt(obj.Position))
-		travel(obj.Position + Vector3.new(0, 2, 0))
-		task.wait(0.6)
+	local obj, op = scanSnap({ "monthly", "gift" }, 900)
+	if obj and op then
+		log("Info", "Đi tới " .. obj.Name)
+		travel(op + Vector3.new(0, 2, 0))
+		task.wait(0.7)
+		local prompts = obj:IsA("Model") and obj:GetDescendants() or {}
+		for _, o in ipairs(prompts) do
+			if o:IsA("ProximityPrompt") then firePrompt(o) end
+		end
+	end
+
+	local bp = LP:FindFirstChild("Backpack")
+	if bp then
+		for _, t in ipairs(bp:GetChildren()) do
+			if t:IsA("Tool") and (t.Name:lower():find("monthly") or t.Name:lower():find("gift")) then
+				log("Info", "Dùng tool " .. t.Name)
+				guard(function() t.Parent = char() end)
+				task.wait(0.4)
+				guard(function() t:Activate() end)
+				task.wait(0.3)
+			end
+		end
 	end
 
 	local remotes = RS:FindFirstChild("Remotes")
@@ -677,21 +695,7 @@ local function claimReward(kind)
 			local r = remotes:FindFirstChild(n)
 			if r then fire(r, "claim:" .. n) end
 		end
-		useItem(kind == "monthly" and "Monthly Gift" or "Daily Reward")
 	end
-
-	local bp = LP:FindFirstChild("Backpack")
-	if bp then
-		for _, t in ipairs(bp:GetChildren()) do
-			if t:IsA("Tool") and t.Name:lower():find(kind, 1, true) then
-				log("Info", "Dùng tool " .. t.Name)
-				guard(function() t.Parent = char() end)
-				task.wait(0.4)
-				guard(function() t:Activate() end)
-			end
-		end
-	end
-	task.wait(0.5)
 	log("Success", "Xong claim " .. kind)
 end
 
@@ -700,10 +704,8 @@ local function claimAll()
 	task.wait(1)
 	claimReward("monthly")
 	task.wait(1)
-	local g = scanWorld({ "Present", "GiftBox" }, 500)
-	if g then travel(g.Position + Vector3.new(0, 2, 0)); task.wait(0.8) end
 	setStatus("Claim xong")
-	notify("Atlas Reloaded", "Đã chạy claim Daily + Monthly + Gift.", 5)
+	notify("Atlas Reloaded", "Đã chạy claim Daily + Monthly.", 5)
 end
 
 local function autoMonthlyLoop()
@@ -734,24 +736,10 @@ end)
 guard(function()
 	Players.PlayerRemoving:Connect(function(p)
 		if p == LP and cfg.AutoReconnect then
-			log("Warn", "Bị ngắt kết nối, rejoin sau " .. cfg.RejoinDelay .. "s")
 			task.wait(cfg.RejoinDelay)
 			guard(function() Teleport:Teleport(game.PlaceId, LP) end)
 		end
 	end)
-end)
-
-task.spawn(function()
-	while true do
-		task.wait(10)
-		if (run.Farm or run.Dig) and alive() then
-			local h = hum()
-			if h and h.MoveDirection.Magnitude < 0.1 and h.WalkSpeed <= 0 then
-				guard(function() h.WalkSpeed = 16 end)
-				log("Warn", "Watchdog: mở khoá WalkSpeed")
-			end
-		end
-	end
 end)
 
 local function sendHook(title, desc)
@@ -800,11 +788,10 @@ do
 		or LP:FindFirstChild("PlayerGui")
 	local ok = pcall(function() root.Parent = parent end)
 	if not ok or not root.Parent then root.Parent = LP:FindFirstChild("PlayerGui") end
-	log("Info", "GUI gắn vào " .. (root.Parent and root.Parent:GetFullName() or "nil"))
 end
 
 local console = mk("Frame", {
-	Size = UDim2.fromOffset(430, 170), Position = UDim2.new(0, 16, 1, -190),
+	Size = UDim2.fromOffset(430, 150), Position = UDim2.new(0, 16, 1, -170),
 	BackgroundColor3 = T.bg, BorderSizePixel = 0, Visible = cfg.Console, ZIndex = 50,
 }, root)
 corner(console, 10); stroke(console, T.stroke)
@@ -831,10 +818,7 @@ end
 cbtn("Copy", -112, function()
 	local out = {}
 	for _, l in ipairs(logStore) do out[#out + 1] = l.text end
-	if setclipboard then
-		guard(setclipboard, table.concat(out, "\n"))
-		log("Success", "Đã copy log")
-	end
+	if setclipboard then guard(setclipboard, table.concat(out, "\n")) end
 end)
 cbtn("Clear", -62, function()
 	for _, k in ipairs(logScroll:GetChildren()) do
@@ -851,14 +835,6 @@ logScroll = mk("ScrollingFrame", {
 	CanvasSize = UDim2.new(), ZIndex = 55,
 }, console)
 mk("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 1) }, logScroll)
-
-for _, entry in ipairs(logStore) do
-	mk("TextLabel", {
-		Size = UDim2.new(1, -10, 0, 15), BackgroundTransparency = 1, Font = Enum.Font.Code,
-		TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left,
-		TextColor3 = LOG_COLOR[entry.level] or LOG_COLOR.Info, Text = entry.text, ZIndex = 60,
-	}, logScroll)
-end
 logScroll.CanvasSize = UDim2.new(0, 0, 0, (#logStore + 2) * 15 + 8)
 
 local main = mk("Frame", {
@@ -1164,7 +1140,6 @@ button(tCollect, "Bật tất cả token", function()
 	for _, k in ipairs({ "PopStar","ScorchingStar","GuidingStar","Balloon","Bubble","Fire","Coconut","Meteor","Firefly","FuzzBomb","Leaf","Mark" }) do
 		setFlag(k, true)
 	end
-	log("Success", "Bật toàn bộ token")
 end, T.accent)
 
 local tConv = makeTab("Convert")
@@ -1213,7 +1188,7 @@ button(tToys, "Dùng Dispenser", function() useItem("Dispenser") end)
 local tReward = makeTab("Reward")
 button(tReward, "CLAIM MONTHLY REWARD", function() claimReward("monthly") end, T.on)
 button(tReward, "Claim Daily Reward", function() claimReward("daily") end)
-button(tReward, "Claim tất cả (daily + monthly + gift)", claimAll, T.accent)
+button(tReward, "Claim tất cả", claimAll, T.accent)
 label(tReward, "Auto Monthly", "Tự thử claim monthly mỗi 30 phút khi bật")
 toggle(tReward, "Auto Monthly Reward", nil, function(v) setAutoMonthly(v) end)
 
@@ -1228,11 +1203,10 @@ button(tSet, "Gửi webhook test", function() sendHook("Atlas Reloaded", "Test w
 button(tSet, "Unload script", function()
 	for k in pairs(run) do run[k] = false end
 	root:Destroy(); _G.__AtlasReloaded = nil
-	notify("Atlas Reloaded", "Đã unload.", 3)
 end)
 
 openTab("Farm")
-log("Success", "GUI sẵn sàng, " .. tostring(tabOrder) .. " tab")
+log("Success", "GUI sẵn sàng")
 
 task.spawn(function()
 	while root.Parent do
@@ -1251,7 +1225,6 @@ task.spawn(function()
 	repeat task.wait(0.5); t = t + 1 until WS:FindFirstChild("Flowers") or t > 30
 
 	notify("Atlas Reloaded v" .. VERSION, "Đã load.", 6)
-	setStatus("Sẵn sàng")
 	log("Success", "Script sẵn sàng")
 
 	if cfg.AutoStart then
@@ -1259,10 +1232,16 @@ task.spawn(function()
 		for _, f in ipairs(fl) do fields[f] = true end
 		setFlag("Farm", true)
 		setFlag("Convert", true)
-		log("Success", "Tự farm: đã chọn " .. #fl .. " field, bật farm + convert")
+		log("Success", "Tự farm: chọn " .. #fl .. " field")
 	end
 
 	if cfg.AutoMonthly then setAutoMonthly(true) end
+
+	task.spawn(mainLoop)
+	task.spawn(loopSprinkler)
+	task.spawn(loopQuest)
+	task.spawn(loopPlanter)
+	task.spawn(loopToys)
 
 	task.wait(3)
 	guard(claimReward, "daily")
