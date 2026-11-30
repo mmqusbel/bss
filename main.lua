@@ -1,7 +1,7 @@
 --[[
-	ATLAS RELOADED v2.0
-	- Sửa ZIndex: phần tử con luôn nằm trên khung cha (GUI hiện đầy đủ)
-	- Sửa chọn field: fields là set khoá chuỗi, dùng pickField()
+	ATLAS RELOADED v2.1
+	- Sửa ZIndex: chỉ gán cho GuiObject (UICorner/UIListLayout/UIPadding được bỏ qua)
+	- Giữ nguyên: pickField, tự farm, auto monthly, console
 ]]
 
 if _G.__AtlasReloaded then
@@ -21,7 +21,7 @@ local Http        = cloneref(game:GetService("HttpService"))
 local VirtualUser = cloneref(game:GetService("VirtualUser"))
 local Teleport    = cloneref(game:GetService("TeleportService"))
 
-local VERSION = "2.0"
+local VERSION = "2.1"
 local LP = Players.LocalPlayer
 local MOBILE = UIS.TouchEnabled and not UIS.KeyboardEnabled
 
@@ -779,7 +779,7 @@ local function mk(class, props, parent)
 	local o = Instance.new(class)
 	for k, v in pairs(props) do o[k] = v end
 	if parent then
-		if props.ZIndex == nil and parent:IsA("GuiObject") then
+		if props.ZIndex == nil and o:IsA("GuiObject") and parent:IsA("GuiObject") then
 			o.ZIndex = math.min(parent.ZIndex + 1, 2000)
 		end
 		o.Parent = parent
